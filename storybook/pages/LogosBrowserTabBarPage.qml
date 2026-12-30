@@ -8,7 +8,7 @@ import Logos.Controls
 import Logos.Icons
 
 // Catalog page for LogosBrowserTabBar and LogosBrowserTab: a browser's tabs,
-// for things the user opens and closes.
+// for things the user opens, reorders and closes.
 Rectangle {
     property string figmaUrl: ""
     property bool designed: false
@@ -59,15 +59,15 @@ Rectangle {
             LogosText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: "Public API: tabs, showToolTips, newTabRequested(), toolTipRequested(text, item). "
-                      + "LogosBrowserTab: text, iconSource, iconColor, current, closable, enabled, clicked(), "
-                      + "closeRequested(), pressAndHold()"
+                text: "Public API: tabs, showToolTips, newTabRequested(), moveRequested(from, to), "
+                      + "toolTipRequested(text, item). LogosBrowserTab: text, iconSource, iconColor, current, "
+                      + "closable, enabled, clicked(), closeRequested(), pressAndHold()"
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSecondary
             }
             Caption {
-                text: "Things the user opens and closes, as in a web browser. The bar asks and the app "
-                      + "decides: it never adds or removes a tab, and never changes which one is current. "
+                text: "Things the user opens, reorders and closes, as in a web browser. The bar asks and the app "
+                      + "decides: it never adds, removes or moves a tab, and never changes which one is current. "
                       + "For the fixed sections of a page, use LogosTabBar."
             }
         }
@@ -114,6 +114,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Accessible.name: "Open documents"
                     onNewTabRequested: app.open()
+                    onMoveRequested: (from, to) => openTabs.move(from, to, 1)
 
                     Repeater {
                         model: openTabs
@@ -137,7 +138,7 @@ Rectangle {
                 }
             }
             Caption {
-                text: "The + opens a tab, the × or a middle click closes one. From the keyboard: Tab goes to the current tab, "
+                text: "Drag a tab to move it; a middle click closes it. From the keyboard: Tab goes to the current tab, "
                       + "the arrow keys, Home and End to another, Enter chooses it and Delete closes it."
             }
         }
@@ -163,8 +164,8 @@ Rectangle {
             }
             Caption {
                 text: "The tabs narrow together, then the bar scrolls: with the wheel, a finger, or the ‹ and › at its "
-                      + "ends. The current tab comes into view and the + stays in it. This app refuses to open "
-                      + "or close a tab, so the + and the × do nothing."
+                      + "ends. The current tab comes into view and the + stays in it. This app takes no request to "
+                      + "close or move a tab, so a dragged one slides back."
             }
         }
 

@@ -22,7 +22,8 @@ import Logos.Icons
 //                       it, on one tab of a bar or on none
 //     closable          has the × (default true)
 //     enabled           false dims its icon, title and ×
-//     clicked()         the user chose this tab, also the current one
+//     clicked()         the user chose this tab, also the current one, or
+//                       dropped it after a drag
 //     closeRequested()  the user asked to close it: the ×, a middle click or Delete
 //     pressAndHold()    a long press, such as for a menu of the tab. It shows
 //                       no tooltip; where nothing handles it, it is a click
@@ -61,6 +62,7 @@ AbstractButton {
         id: d
 
         readonly property BrowserTabRow row: root.parent as BrowserTabRow
+        readonly property bool dragged: row !== null && row.dragged === root
         // The × takes the hover from the tab under it.
         readonly property bool hovered: root.enabled && (root.hovered || closeButton.hovered)
         readonly property bool tinted: root.iconColor.a > 0
@@ -117,6 +119,19 @@ AbstractButton {
     focusPolicy: Qt.TabFocus
     activeFocusOnTab: !d.row || d.row.tabStop === root
 
+    // The dragged tab over the others.
+    z: d.dragged ? 1 : 0
+    transform: Translate {
+        x: d.row ? d.row.shiftOf(root) : 0
+        Behavior on x {
+            enabled: d.row !== null && d.row.slides && !d.dragged
+            NumberAnimation {
+                duration: d.row ? d.row.slideDuration : 0
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
+
     Accessible.role: Accessible.PageTab
     Accessible.name: text
     Accessible.selectable: true
@@ -162,6 +177,26 @@ AbstractButton {
         onActiveChanged: d.tipDone = active || root.hovered
     }
 
+    DragHandler {
+        target: null
+        yAxis.enabled: false
+        enabled: d.row !== null
+        // A finger scrolls the tabs while they don't fit.
+        acceptedDevices: d.row && d.row.crowded
+                         ? PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                         : PointerDevice.AllDevices
+        onActiveChanged: {
+            if (active)
+                d.row.drag(root, centroid.scenePressPosition.x)
+            else
+                d.row.drop()
+        }
+        onActiveTranslationChanged: {
+            if (active)
+                d.row.dragTo(centroid.scenePosition.x)
+        }
+    }
+
     HoverHandler {
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
@@ -182,7 +217,7 @@ AbstractButton {
             slot: root.current ? "background" : ""
             followsPage: true
             color: root.current ? Theme.controls.browserTab.backgroundCurrent
-                 : d.hovered ? Theme.controls.browserTab.backgroundHover : "transparent"
+                 : d.hovered || d.dragged ? Theme.controls.browserTab.backgroundHover : "transparent"
         }
 
         Rectangle {

@@ -33,6 +33,7 @@ TestCase {
             property var closes: []
             property var tips: []
             property Item tipped: null
+            property var moves: []
 
             function clicked(name) {
                 clicks.push(name)
@@ -64,6 +65,12 @@ TestCase {
                 onToolTipRequested: (text, item) => {
                     app.tips.push(text)
                     app.tipped = item
+                }
+                onMoveRequested: (from, to) => {
+                    app.moves.push(from + ">" + to)
+                    // The first tab is the app's own and stays first.
+                    if (app.obeys && from > 0 && to > 0)
+                        openApps.move(from - 1, to - 1, 1)
                 }
 
                 LogosBrowserTab {
@@ -132,6 +139,17 @@ TestCase {
         return tab.mapToItem(app.bar.viewItem, 0, 0).x
     }
 
+    // Drags with the mouse from the middle of a tab, `dx` to the right.
+    function dragBy(tab, dx, release) {
+        const y = tab.height / 2
+        mousePress(tab, tab.width / 2, y)
+        const start = tab.mapToItem(root, tab.width / 2, y)
+        for (let i = 1; i <= 10; ++i)
+            mouseMove(root, start.x + dx * i / 10, start.y)
+        if (release !== false)
+            mouseRelease(root, start.x + dx, start.y)
+    }
+
     function cleanup() {
         ThemeManager.setDensity("")
         ThemeManager.select("dark")
@@ -152,8 +170,10 @@ TestCase {
         const app = create(["Wallet", "Chat"], { obeys: false })
         mouseClick(tabAt(app.bar, 1))
         mouseClick(tabAt(app.bar, 2).closeItem)
-        compare(app.clicks.join(), "Wallet")
+        dragBy(tabAt(app.bar, 1), 260)
+        compare(app.clicks.join(), "Wallet,Wallet")
         compare(app.closes.join(), "Chat")
+        compare(app.moves.join(), "1>2")
         compare(app.names(), "Home Wallet Chat")
         verify(tabAt(app.bar, 0).current)
         verify(!tabAt(app.bar, 1).current)
@@ -472,6 +492,159 @@ TestCase {
         compare(xOf(button), xOf(tabAt(app.bar, 1)) + tabAt(app.bar, 1).width + Theme.spacing.tiny)
     }
 
+    // ---- Dragging ----
+
+    function test_a_drag_asks_once_when_it_is_dropped() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1)
+        const width = tab.width
+        dragBy(tab, 1.8 * width, false)
+        compare(app.moves.length, 0)
+        compare(app.names(), "Home Wallet Chat Notes")
+        // It follows the pointer, over the others, which make room.
+        verify(Math.abs(shownX(app, tab) - 2.8 * width) < 1, shownX(app, tab))
+        verify(tab.z > tabAt(app.bar, 3).z)
+        tryVerify(() => shownX(app, tabAt(app.bar, 2)) === width)
+        tryVerify(() => shownX(app, tabAt(app.bar, 3)) === 2 * width)
+        compare(shownX(app, tabAt(app.bar, 0)), 0)
+        compare(app.clicks.length, 0)
+        mouseRelease(root, xOf(tab) + width / 2, tab.height / 2)
+        compare(app.moves.join(), "1>3")
+        // The user has it in hand: it comes to the front, as with a click.
+        compare(app.clicks.join(), "Wallet")
+        verify(tab.current)
+        compare(app.names(), "Home Chat Notes Wallet")
+        tryVerify(() => shownX(app, tab) === 3 * width)
+        for (let i = 0; i < 4; ++i)
+            compare(shownX(app, tabAt(app.bar, i)), i * width)
+    }
+
+    function test_the_others_stay_put_when_the_app_moves_the_tab() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 3)
+        dragBy(tab, -2 * tab.width, false)
+        const wallet = tabAt(app.bar, 1)
+        tryVerify(() => shownX(app, wallet) === 2 * tab.width)
+        mouseRelease(root, xOf(tab) + tab.width / 2, tab.height / 2)
+        compare(app.moves.join(), "3>1")
+        compare(app.names(), "Home Notes Wallet Chat")
+        // Already where it belongs: it doesn't jump and slide again.
+        compare(shownX(app, wallet), 2 * tab.width)
+        wait(50)
+        compare(shownX(app, wallet), 2 * tab.width)
+    }
+
+    function test_a_refused_drag_slides_back() {
+        const app = create(["Wallet", "Chat"], { obeys: false })
+        const tab = tabAt(app.bar, 1)
+        dragBy(tab, tab.width)
+        compare(app.moves.join(), "1>2")
+        tryVerify(() => shownX(app, tab) === tab.width)
+        tryVerify(() => shownX(app, tabAt(app.bar, 2)) === 2 * tab.width)
+        compare(tab.z, 0)
+    }
+
+    function test_a_short_drag_moves_nothing() {
+        const app = create(["Wallet", "Chat"])
+        const tab = tabAt(app.bar, 1)
+        dragBy(tab, 60)
+        compare(app.moves.length, 0)
+        compare(app.clicks.join(), "Wallet")
+        tryVerify(() => shownX(app, tab) === tab.width)
+    }
+
+    function test_a_tab_stays_inside_the_row() {
+        const app = create(["Wallet", "Chat"])
+        dragBy(tabAt(app.bar, 1), -900, false)
+        compare(shownX(app, tabAt(app.bar, 1)), 0)
+        dragBy(tabAt(app.bar, 1), 0)
+        compare(app.moves.join(), "1>0")
+    }
+
+    // The dragged tab's middle is where the pointer took hold of it.
+    function underPointer(tab, x) {
+        return Math.abs(tab.mapToItem(root, tab.width / 2, 0).x - x) < 1
+    }
+
+    function test_a_dragged_tab_stays_under_the_pointer_as_others_come_and_go() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 2)
+        const x = xOf(tab) + tab.width / 2 - 60
+        dragBy(tab, -60, false)
+        verify(underPointer(tab, x))
+        app.open.remove(0)
+        settle(app.bar)
+        verify(underPointer(tab, x), xOf(tab))
+        app.open.insert(0, { name: "Radio" })
+        app.open.insert(0, { name: "Docs" })
+        settle(app.bar)
+        verify(underPointer(tab, x), xOf(tab))
+        // And is dropped where it shows.
+        mouseRelease(root, x, 15)
+        compare(app.moves.join(), "3>2")
+        compare(app.names(), "Home Docs Chat Radio Notes")
+    }
+
+    function test_a_tab_dragged_past_the_end_stays_in_view() {
+        const app = create(many(30), { width: 390 })
+        const view = app.bar.viewItem, tab = tabAt(app.bar, 1)
+        dragBy(tab, 900, false)
+        compare(shownX(app, tab), view.width - tab.width)
+        // The pointer has left it, and the tab under it doesn't show through.
+        tryVerify(() => !tab.hovered)
+        verify(Qt.colorEqual(tab.backgroundItem.color, Theme.controls.browserTab.backgroundHover))
+        // The wheel takes it further, under the same pointer.
+        mouseWheel(view, 100, 15, 0, -720)
+        compare(view.contentX, 720)
+        compare(shownX(app, tab), view.width - tab.width)
+        mouseRelease(root, 1000, 15)
+        const place = app.names().split(" ").indexOf("App1")
+        verify(place > 10, place)
+        tryVerify(() => shows(app, tab))
+        verify(tab.current)
+        // Also when it is in front already, and the user has scrolled.
+        mouseWheel(view, 100, 15, 0, 60)
+        dragBy(tab, -900, false)
+        compare(shownX(app, tab), 0)
+        mouseRelease(root, 0, 15)
+        tryVerify(() => shows(app, tab) && app.bar.scrollLeftItem.visible)
+    }
+
+    function test_a_tab_hidden_while_it_is_dragged() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1)
+        dragBy(tab, 300, false)
+        tab.visible = false
+        settle(app.bar)
+        mouseRelease(root, 600, 20)
+        compare(app.names(), "Home Chat Notes")
+        compare(app.clicks.length + app.moves.length, 0)
+    }
+
+    function test_a_tab_disabled_while_it_is_dragged() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1)
+        dragBy(tab, tab.width, false)
+        tab.enabled = false
+        mouseRelease(root, 600, 20)
+        compare(app.clicks.length, 0)
+        tryVerify(() => shownX(app, tab) === tab.x)
+    }
+
+    function test_a_tab_closed_while_it_is_dragged() {
+        failOnWarning(/Binding loop|TypeError|ReferenceError|Cannot/)
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1)
+        dragBy(tab, tab.width, false)
+        app.open.remove(0)
+        mouseRelease(root, 600, 20)
+        compare(app.moves.length, 0)
+        compare(app.clicks.length, 0)
+        settle(app.bar)
+        compare(app.names(), "Home Chat Notes")
+        tryVerify(() => shownX(app, tabAt(app.bar, 1)) === tabAt(app.bar, 1).width)
+    }
+
     // ---- More tabs than fit ----
 
     function inView(app, tab) {
@@ -660,6 +833,13 @@ TestCase {
         }
     }
 
+    function test_the_mouse_moves_a_tab_while_they_scroll() {
+        const app = create(many(30))
+        dragBy(tabAt(app.bar, 3), 2 * tabAt(app.bar, 3).width)
+        compare(app.moves.join(), "3>5")
+        compare(app.bar.viewItem.contentX, 0)
+    }
+
     function touchDrag(tab, dx) {
         const touch = touchEvent(root)
         const start = tab.mapToItem(root, tab.width / 2, tab.height / 2)
@@ -678,7 +858,12 @@ TestCase {
         // Neither does a short one, which ends on the tab it began on.
         tryVerify(() => !app.bar.viewItem.moving)
         touchDrag(tabAt(app.bar, 12), 25)
-        compare(app.clicks.length + app.closes.length, 0)
+        compare(app.clicks.length + app.closes.length + app.moves.length, 0)
+        // And moves one while they do.
+        const few = create(["Wallet", "Chat"])
+        touchDrag(tabAt(few.bar, 1), 240)
+        compare(few.moves.join(), "1>2")
+        compare(few.closes.length, 0)
     }
 
     // ---- Keyboard ----
@@ -1249,6 +1434,7 @@ TestCase {
         app.bar.LayoutMirroring.enabled = true
         app.bar.LayoutMirroring.childrenInherit = true
         settle(app.bar)
+        const width = tabAt(app.bar, 0).width
         verify(xOf(tabAt(app.bar, 0)) > xOf(tabAt(app.bar, 1)))
         verify(xOf(app.bar.newTabItem) < xOf(tabAt(app.bar, 2)))
         const tab = tabAt(app.bar, 1)
@@ -1257,6 +1443,8 @@ TestCase {
         // The gap is after a tab, which is on its left now.
         compare(tab.backgroundItem.mapToItem(tab, 0, 0).x, Theme.controls.browserTab.gap)
         compare(tab.backgroundItem.width, tab.width - Theme.controls.browserTab.gap)
+        dragBy(tab, -width)
+        compare(app.moves.join(), "1>2")
         tabAt(app.bar, 0).forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Left)
         verify(tabAt(app.bar, 1).activeFocus)

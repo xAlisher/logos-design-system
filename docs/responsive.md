@@ -217,8 +217,9 @@ LogosItemLayout {
   given a width of its own keeps it.
 - **`LogosBrowserTabBar`**: tabs share the bar equally between a least and a
   most width, their titles elided. When they don't fit at the least the bar
-  scrolls, keeping the current tab in view and the + always on it. The × is a
-  fingertip of its own where targets are touch-sized.
+  scrolls, keeping the current tab in view and the + always on it. A finger
+  then scrolls instead of moving a tab, and the × is a fingertip of its own
+  where targets are touch-sized.
 - **`LogosStageLane`**: when a stage's label doesn't fit its segment, a lane
   that only shows progress names one stage: the current one (the first
   before any starts, the last once all are done), with a ✓ on the completed

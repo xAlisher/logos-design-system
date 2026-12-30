@@ -6,17 +6,21 @@ import Logos.Controls
 import Logos.Icons
 
 // LogosBrowserTabBar — a row of LogosBrowserTabs and a + after the last, as at
-// the top of a web browser: for things the user opens and closes. To switch
-// between the fixed sections of a page use LogosTabBar.
+// the top of a web browser: for things the user opens, reorders and closes. To
+// switch between the fixed sections of a page use LogosTabBar.
 //
-// It asks and the app decides: the bar never adds or removes a tab, and never
-// changes which one is current. The app does, in its model, and may refuse by
-// doing nothing.
+// It asks and the app decides: the bar never adds, removes or moves a tab, and
+// never changes which one is current. The app does, in its model, and may
+// refuse by doing nothing.
 //
 // Public API:
 //     tabs                     the LogosBrowserTabs, declared inside it or by a
 //                              Repeater (default property)
 //     newTabRequested()        the user pressed the +
+//     moveRequested(from, to)  the user dragged the tab at `from` to the place
+//                              of the one at `to`, counted over all the bar's
+//                              tabs. Move it there while handling this and it
+//                              stays where it was dropped; else it slides back
 //     showToolTips             draws its tooltips itself: a title cut off, and
 //                              what the + does (default true). False for a bar
 //                              in a view too low for them, which then asks
@@ -27,7 +31,8 @@ import Logos.Icons
 // The tabs share its width equally, each between Theme.controls.browserTab's
 // minWidth and maxWidth. When they don't fit at the least, the bar scrolls,
 // keeping the current tab in view: with the wheel, a finger, or the ‹ and ›
-// that show while there is more on that side. The + always stays in view.
+// that show while there is more on that side. The + always stays in view. The
+// mouse drags a tab to a new place at any time, a finger while they all fit.
 //
 // Give the Repeater a model with rows, such as a ListModel. Replacing an array
 // makes every tab anew, which loses the focus and the place scrolled to.
@@ -53,6 +58,7 @@ import Logos.Icons
 //         Layout.fillWidth: true
 //         Accessible.name: qsTr("Open apps")
 //         onNewTabRequested: shell.openHome()
+//         onMoveRequested: (from, to) => openApps.move(from, to, 1)
 //
 //         Repeater {
 //             model: openApps
@@ -75,6 +81,7 @@ Control {
 
     signal newTabRequested()
     signal toolTipRequested(string text, Item item)
+    signal moveRequested(int from, int to)
 
     readonly property alias newTabItem: newTab
     readonly property alias scrollLeftItem: leftArrow
@@ -208,6 +215,7 @@ Control {
             BrowserTabRow {
                 id: row
                 available: root.availableWidth - newTab.width - newTab.anchors.leftMargin
+                scrolled: view.contentX
                 showToolTips: root.showToolTips
                 onTabsChanged: {
                     d.hideToolTip()
@@ -215,6 +223,11 @@ Control {
                 }
                 onCurrentTabChanged: d.keep(currentTab)
                 onFocusMoved: tab => d.keep(tab)
+                onDroppedChanged: {
+                    if (dropped)
+                        d.keep(dragged)
+                }
+                onMoveRequested: (from, to) => root.moveRequested(from, to)
                 onToolTipWanted: (tab, text) => d.toolTip(tab, text)
             }
         }

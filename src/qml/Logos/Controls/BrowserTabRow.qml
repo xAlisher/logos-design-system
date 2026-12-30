@@ -3,8 +3,8 @@ import QtQuick
 import Logos.Theme
 
 // Internal. The row of LogosBrowserTabs in a LogosBrowserTabBar: how wide each
-// is, which one Tab stops at, and the keys that move between them. A tab reads
-// its own part from the row it is in.
+// is, which one Tab stops at, the keys that move between them, and where each
+// shows while one is dragged. A tab reads its own part from the row it is in.
 Row {
     id: root
 
@@ -31,10 +31,87 @@ Row {
     // The tabs draw their own tooltips.
     property bool showToolTips: true
 
+    // How far the bar has scrolled it.
+    property real scrolled: 0
+
+    // The tab being dragged, until it is back in a place of the row.
+    property Item dragged: null
+    // Where the pointer took hold of it, and is now, over what is seen of the row.
+    property real grabX: 0
+    property real pointerX: 0
+    // Its place under the pointer, all of it seen, also when the tabs around it
+    // come, go or scroll.
+    readonly property real draggedX: scrolled + Math.max(0, Math.min(Math.min(available, tabsWidth) - tabWidth,
+                                                                     pointerX - grabX))
+    // It was let go, and glides to its place from this far.
+    property bool dropped: false
+    property real glideOffset: 0
+    // The tabs it passes make room by sliding.
+    property bool slides: true
+    readonly property int slideDuration: 150
+
+    // The place among the tabs that the dragged one is over.
+    readonly property int dropIndex: {
+        const place = Math.round(draggedX / tabWidth)
+        return !tabs.includes(dragged) ? -1 : d.direction > 0 ? place : tabs.length - 1 - place
+    }
+
+    // A tab was dropped on another's place. The app moves it, or not.
+    signal moveRequested(int from, int to)
     // A tab took the focus, which should be in view.
     signal focusMoved(Item tab)
     // The tooltip a tab has now, or none if empty.
     signal toolTipWanted(Item tab, string text)
+
+    // How far `tab` shows from its place.
+    function shiftOf(tab) {
+        if (tab === dragged)
+            return dropped ? glideOffset : draggedX - tab.x
+        const from = tabs.indexOf(dragged)
+        if (from < 0 || dropped)
+            return 0
+        const index = tabs.indexOf(tab)
+        if (index > from && index <= dropIndex)
+            return -tabWidth * d.direction
+        if (index < from && index >= dropIndex)
+            return tabWidth * d.direction
+        return 0
+    }
+
+    function drag(tab, sceneX) {
+        glide.stop()
+        dropped = false
+        grabX = tab.mapFromItem(null, sceneX, 0).x
+        dragged = tab
+        dragTo(sceneX)
+    }
+
+    function dragTo(sceneX) {
+        pointerX = mapFromItem(null, sceneX, 0).x - scrolled
+    }
+
+    // The user chose the tab, as with a click. Asks for the move, then lets
+    // every tab go to the place it has: the app's new order at once, as the tabs
+    // already show it, or back to the old one.
+    function drop() {
+        const tab = dragged
+        if (!tab || dropped)
+            return
+        const from = tabs.indexOf(tab)
+        const to = dropIndex
+        const x = tab.x
+        const shown = draggedX
+        if (from >= 0 && tab.enabled)
+            tab.clicked()
+        if (from !== to)
+            moveRequested(from, to)
+        forceLayout()
+        slides = tab.x === x
+        dropped = true
+        slides = true
+        glideOffset = shown - tab.x
+        glide.start()
+    }
 
     // Closed from the keyboard: the next tab gets the focus once it is gone,
     // unless something else has it by then.
@@ -106,5 +183,18 @@ Row {
         else
             return
         event.accepted = true
+    }
+
+    NumberAnimation {
+        id: glide
+        target: root
+        property: "glideOffset"
+        to: 0
+        duration: root.slideDuration
+        easing.type: Easing.OutCubic
+        onFinished: {
+            root.dragged = null
+            root.dropped = false
+        }
     }
 }
