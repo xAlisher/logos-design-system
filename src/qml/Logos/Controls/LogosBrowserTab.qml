@@ -18,6 +18,9 @@ import Logos.Icons
 //     iconSource        URL of the icon before the title (default: none)
 //     iconColor         tints the icon, for a glyph such as LogosIcons.settings
 //                       (default: transparent, the icon's own colours)
+//     busy              what it opens is still starting (default false): a spinner
+//                       in the icon's place. Set iconSource all the same, or the
+//                       title moves as it ends. The tab can be chosen and closed
 //     current           this is the tab in front (default false). The app sets
 //                       it, on one tab of a bar or on none
 //     closable          has the × (default true)
@@ -31,7 +34,7 @@ import Logos.Icons
 // leaves the focus where it is.
 //
 // Accessibility: a page tab named by its title, selected while `current`; its
-// × is a button named "Close <title>".
+// × is a button named "Close <title>". While busy its description says so.
 //
 // The current tab has a line along its upper edge and none along its lower one,
 // where it runs into the page. In a bar a tab's width is the bar's to set.
@@ -45,6 +48,7 @@ AbstractButton {
 
     property url iconSource: ""
     property color iconColor: "transparent"
+    property bool busy: false
     property bool current: false
     property bool closable: true
 
@@ -65,7 +69,7 @@ AbstractButton {
         readonly property bool hovered: root.enabled && (root.hovered || closeButton.hovered)
         readonly property bool tinted: root.iconColor.a > 0
         // One that can't be loaded leaves its place to the title.
-        readonly property bool hasIcon: root.iconSource.toString().length > 0
+        readonly property bool hasIcon: root.busy || root.iconSource.toString().length > 0
                                         && (tinted ? glyph : artwork).imageItem.status !== Image.Error
         // In a full bar the icon alone says more than an ellipsis beside it.
         readonly property bool hasTitle: !hasIcon || root.availableWidth - Theme.controls.browserTab.iconSize
@@ -119,6 +123,7 @@ AbstractButton {
 
     Accessible.role: Accessible.PageTab
     Accessible.name: text
+    Accessible.description: busy ? qsTr("Starting") : ""
     Accessible.selectable: true
     Accessible.selected: current
     Accessible.onPressAction: d.click()
@@ -219,7 +224,7 @@ AbstractButton {
             LogosArtwork {
                 id: artwork
                 anchors.fill: parent
-                visible: !d.tinted
+                visible: !d.tinted && !root.busy
                 source: d.tinted ? "" : root.iconSource
                 fillMode: Image.PreserveAspectFit
             }
@@ -227,12 +232,20 @@ AbstractButton {
             LogosIcon {
                 id: glyph
                 anchors.fill: parent
-                visible: d.tinted
+                visible: d.tinted && !root.busy
                 source: d.tinted ? root.iconSource : ""
                 color: root.iconColor
                 // Exactly the tint, whatever the file's own colour.
                 contrast: -1
                 brightness: 0.5
+            }
+
+            LogosSpinner {
+                anchors.fill: parent
+                visible: root.busy
+                running: visible
+                ringColor: label.color
+                thickness: Theme.size.borderWidth
             }
         }
 
