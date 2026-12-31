@@ -32,11 +32,9 @@ import Logos.Icons
 // The tabs share its width equally, each between Theme.controls.browserTab's
 // minWidth and maxWidth. When they don't fit at the least, the bar scrolls,
 // keeping the current tab in view: with the wheel, a finger, or the ‹ and ›
-// that show while there is more on that side. The + always stays in view.
-//
-// The mouse drags a tab to a new place at any time, a finger while they all
-// fit. A tab held at an end of a bar that scrolls, scrolls it on. Escape,
-// another button or a second finger puts it back, and nothing is asked.
+// that show while there is more on that side. The + always stays in view. The
+// mouse drags a tab to a new place in view at any time, a finger while they all
+// fit; after a long press neither does.
 //
 // Give the Repeater a model with rows, such as a ListModel. Replacing an array
 // makes every tab anew, which loses the focus, the place scrolled to and the
@@ -104,16 +102,6 @@ Control {
         // others come and go, until the user scrolls.
         property Item kept: null
         property bool scrolledAway: false
-
-        // The end a dragged tab is held at while more tabs are out of view
-        // there: -1 the left, 1 the right.
-        readonly property int pull: !row.dragging ? 0
-                                  : hiddenLeft > 0 && row.pointerX < leftArrow.cover ? -1
-                                  : hiddenRight > 0 && row.pointerX > view.width - rightArrow.cover ? 1 : 0
-        onPullChanged: {
-            if (pull !== 0)
-                leave()
-        }
 
         // What the app was asked to show a tooltip for.
         property Item tipped: null
@@ -339,7 +327,7 @@ Control {
             }
         }
 
-        // Another button cancels a drag, and that press is for nothing else: a
+        // Another button ends a drag, and that press is for nothing else: a
         // tab, the × or the + under it would make a click of the left one's
         // release.
         MouseArea {
@@ -347,13 +335,6 @@ Control {
             enabled: row.dragging
             acceptedButtons: Qt.AllButtons
         }
-    }
-
-    // At a steady pace, so that the user can let go at the place they want.
-    FrameAnimation {
-        running: d.pull !== 0
-        onTriggered: view.contentX = Math.max(0, Math.min(row.tabsWidth - view.width,
-                                                          view.contentX + d.pull * 5 * row.tabWidth * frameTime))
     }
 
     NumberAnimation {

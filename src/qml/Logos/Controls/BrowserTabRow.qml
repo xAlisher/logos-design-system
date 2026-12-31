@@ -96,11 +96,11 @@ Row {
         pointerX = mapFromItem(null, sceneX, 0).x - scrolled
     }
 
-    // The user let go of it. Asks for the move, and then chooses it, as with a
-    // click: the app may add or remove a tab at that, and the places would be
-    // others. Then every tab goes to the place it has: the app's new order at
-    // once, as the tabs already show it, or back to the old one.
-    function drop() {
+    // The drag is over. If the user let go, asks for the move, and then chooses
+    // the tab, as with a click: the app may add or remove one at that, and the
+    // places would be others. Then every tab goes to the place it has: the app's
+    // new order at once, as the tabs already show it, or back to the old one.
+    function drop(released) {
         if (!dragging)
             return
         const from = tabs.indexOf(dragged)
@@ -108,22 +108,17 @@ Row {
         const tab = tabs[from]
         const x = dragged.x
         const shown = draggedX
-        if (tab && tab.enabled) {
+        if (released && tab && tab.enabled) {
             if (from !== to)
                 moveRequested(from, to)
             tab.clicked()
         }
         forceLayout()
         slides = dragged.x === x
-        d.glideFrom(shown)
-    }
-
-    // The drag ended otherwise: back to the place it has, and nothing is asked.
-    function cancel() {
-        if (!dragging)
-            return
-        pressedTab = null
-        d.glideFrom(draggedX)
+        dropped = true
+        slides = true
+        glideOffset = shown - dragged.x
+        glide.start()
     }
 
     // Closed from the keyboard: the next tab gets the focus once it is gone,
@@ -163,14 +158,6 @@ Row {
             while (item && item !== focused)
                 item = item.parent
             return item === focused
-        }
-
-        // The tab in hand, to its place.
-        function glideFrom(x) {
-            root.glideOffset = x - root.dragged.x
-            root.dropped = true
-            root.slides = true
-            glide.start()
         }
 
         // To the first tab from `index` on, by `step`, that can take it.
@@ -221,10 +208,11 @@ Row {
         acceptedDevices: root.crowded ? PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                                       : PointerDevice.AllDevices
         onActiveChanged: {
+            if (!active)
+                return
             // Again during a drag: another finger came or went.
-            if (active && root.dragging)
-                root.cancel()
-            else if (active && root.pressedTab)
+            root.drop(false)
+            if (root.pressedTab)
                 root.drag(centroid.scenePressPosition.x, centroid.scenePosition.x)
         }
         onActiveTranslationChanged: {
@@ -232,27 +220,25 @@ Row {
                 root.dragTo(centroid.scenePosition.x)
         }
         onGrabChanged: (transition, point) => {
-            // Only a release is a drop, and not another button, or a touch that
-            // the system takes away.
-            if (transition === PointerDevice.UngrabExclusive && point.state === EventPoint.Released)
-                root.drop()
-            else if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive)
-                root.cancel()
+            // Let go, or interrupted: by another button, a second finger, or the
+            // system that takes the touch away.
+            if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive)
+                root.drop(point.state === EventPoint.Released)
             // A press, also of another button. The tab under it heard it first.
             else if (transition === PointerDevice.GrabPassive) {
-                root.cancel()
+                root.drop(false)
                 root.pressedTab = root.tabs.find(tab => tab.pressed) || null
+                hold.restart()
             }
         }
     }
 
-    // Wherever the focus is: a press on a tab leaves it there.
-    Shortcut {
-        sequences: [StandardKey.Cancel]
-        context: Qt.ApplicationShortcut
-        enabled: root.dragging
-        onActivated: root.cancel()
-        onActivatedAmbiguously: root.cancel()
+    // A long press is the app's, such as for a menu, and drags nothing. A little
+    // sooner than the tab tells the app: its timer is only so exact.
+    Timer {
+        id: hold
+        interval: 0.9 * Qt.styleHints.mousePressAndHoldInterval
+        onTriggered: root.pressedTab = null
     }
 
     NumberAnimation {
