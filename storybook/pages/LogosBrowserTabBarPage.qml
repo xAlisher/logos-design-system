@@ -60,7 +60,7 @@ Rectangle {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: "Public API: tabs, showToolTips, newTabRequested(), moveRequested(from, to), "
-                      + "toolTipRequested(text, item). LogosBrowserTab: text, iconSource, iconColor, current, "
+                      + "toolTipRequested(text, item). LogosBrowserTab: text, iconSource, iconColor, busy, current, "
                       + "closable, enabled, clicked(), closeRequested(), pressAndHold()"
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSecondary
@@ -167,6 +167,32 @@ Rectangle {
                       + "ends. The current tab comes into view and the + stays in it. This app takes no request to "
                       + "close or move a tab, so a dragged one slides back."
             }
+        }
+
+        Section {
+            title: "Still starting"
+
+            LogosBrowserTabBar {
+                id: starting
+                property int front: 1
+                Layout.fillWidth: true
+                Accessible.name: "Open apps, some starting"
+
+                Repeater {
+                    model: ["Started", "Starting, in front", "Starting"]
+                    LogosBrowserTab {
+                        required property int index
+                        required property string modelData
+                        text: modelData
+                        iconSource: Qt.resolvedUrl("sample-app-icon.png")
+                        busy: index > 0 && stillStarting.checked
+                        current: index === starting.front
+                        onClicked: starting.front = index
+                    }
+                }
+            }
+            LogosCheckbox { id: stillStarting; text: "busy"; checked: true }
+            Caption { text: "The spinner takes the icon's place, so the title stays where it is." }
         }
 
         Section {

@@ -1540,6 +1540,94 @@ TestCase {
         verify(Qt.colorEqual(tinted.color, "red"))
     }
 
+    // ---- Busy ----
+
+    function spinnerOf(tab) {
+        return Array.from(tab.iconItem.children).find(child => child instanceof LogosSpinner)
+    }
+
+    function test_a_busy_tab_has_a_spinner_in_the_icons_place_data() {
+        return [{ tag: "own colours", tint: "transparent" }, { tag: "tinted", tint: "red" }]
+    }
+
+    function test_a_busy_tab_has_a_spinner_in_the_icons_place(data) {
+        const app = create(["Wallet", "Chat"])
+        const tab = tabAt(app.bar, 1), spinner = spinnerOf(tab)
+        tab.iconSource = "qrc:/test-icon.png"
+        tab.iconColor = data.tint
+        settle(app.bar)
+        const icon = Array.from(tab.iconItem.children).find(child => child.visible)
+        const title = xOf(tab.labelItem), width = tab.labelItem.width
+        verify(icon !== spinner && !spinner.running)
+        tab.busy = true
+        settle(app.bar)
+        verify(spinner.visible && spinner.running)
+        verify(!icon.visible)
+        compare(spinner.mapToItem(tab.iconItem, 0, 0), Qt.point(0, 0))
+        compare(spinner.width, Theme.controls.browserTab.iconSize)
+        compare(spinner.height, Theme.controls.browserTab.iconSize)
+        compare(xOf(tab.labelItem), title)
+        compare(tab.labelItem.width, width)
+        tab.busy = false
+        settle(app.bar)
+        verify(icon.visible)
+        verify(!spinner.visible && !spinner.running)
+        compare(xOf(tab.labelItem), title)
+    }
+
+    function test_a_busy_tab_without_an_icon_shows_the_spinner_until_it_ends() {
+        const app = create(["Wallet"])
+        const tab = tabAt(app.bar, 1), title = xOf(tab.labelItem)
+        for (const source of ["", "file:///no/such/icon.png"]) {
+            tab.iconSource = source
+            tab.busy = true
+            settle(app.bar)
+            verify(tab.iconItem.visible && spinnerOf(tab).visible, source)
+            tab.busy = false
+            settle(app.bar)
+            verify(!tab.iconItem.visible, source)
+            compare(xOf(tab.labelItem), title)
+        }
+    }
+
+    function test_the_spinner_has_the_titles_colour() {
+        const app = create(["Wallet"])
+        const tab = tabAt(app.bar, 1), t = Theme.controls.browserTab
+        tab.busy = true
+        verify(Qt.colorEqual(spinnerOf(tab).ringColor, t.text))
+        app.front = "Wallet"
+        verify(Qt.colorEqual(spinnerOf(tab).ringColor, t.textCurrent))
+    }
+
+    function test_a_hidden_busy_tab_does_not_spin() {
+        const app = create(["Wallet"])
+        const tab = tabAt(app.bar, 1)
+        tab.busy = true
+        verify(spinnerOf(tab).running)
+        app.bar.visible = false
+        verify(!spinnerOf(tab).running)
+    }
+
+    function test_a_busy_tab_says_so_and_can_be_chosen_and_closed() {
+        const app = create(["Wallet", "Chat", "Notes", "Radio"])
+        const tabs = [1, 2, 3, 4].map(i => tabAt(app.bar, i))
+        compare(tabs[0].Accessible.description, "")
+        for (const tab of tabs)
+            tab.busy = true
+        compare(tabs[0].Accessible.name, "Wallet")
+        compare(tabs[0].Accessible.description, "Starting")
+        mouseClick(tabs[3])
+        compare(app.clicks.join(), "Radio")
+        mouseClick(tabs[0].closeItem)
+        mouseClick(tabs[1], 40, 15, Qt.MiddleButton)
+        tabs[2].forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Delete)
+        compare(app.closes.join(), "Wallet,Chat,Notes")
+        compare(app.names(), "Home Radio")
+        tabs[3].busy = false
+        compare(tabs[3].Accessible.description, "")
+    }
+
     // Whatever the file's own colour: grey, for the arrows.
     function test_a_tinted_icon_and_the_arrows_show_in_exactly_their_colour() {
         const app = create(many(30))
