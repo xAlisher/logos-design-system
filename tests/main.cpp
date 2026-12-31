@@ -11,6 +11,10 @@
 #include <QImageReader>
 #include <QImageWriter>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPointingDevice>
+#include <QTabletEvent>
+#include <QTouchEvent>
 #include <QLinearGradient>
 #include <QLoggingCategory>
 #include <QRadialGradient>
@@ -85,6 +89,58 @@ private:
     {
         QKeyEvent event(type, key, Qt::NoModifier, QString(), repeat);
         QCoreApplication::sendEvent(window, &event);
+    }
+};
+
+// What a pointer does that QtTest can't send: two buttons down at a time, a
+// release that never came, a pen or a touchpad, and a touch that the system
+// takes away.
+class Pointer : public QObject
+{
+    Q_OBJECT
+public:
+    // `button` goes down, or up if it isn't in `held`, those down after it.
+    // With no `button` the pointer moves.
+    Q_INVOKABLE void send(QObject* window, int deviceType, qreal x, qreal y, int button, int held) const
+    {
+        static const QPointingDevice pen(QStringLiteral("pen"), 1001, QInputDevice::DeviceType::Stylus,
+                                         QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position, 1, 3);
+        // As a mouse can come on Wayland.
+        static const QPointingDevice touchPad(QStringLiteral("touchpad"), 1002, QInputDevice::DeviceType::TouchPad,
+                                              QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position, 1, 3);
+        const auto type = QInputDevice::DeviceType(deviceType);
+        const auto* device = type == QInputDevice::DeviceType::Stylus ? &pen
+            : type == QInputDevice::DeviceType::TouchPad ? &touchPad : QPointingDevice::primaryPointingDevice();
+        const bool press = held & button;
+        const QPointF at(x, y);
+        // The time also notes where a press was.
+        const auto time = ++QTest::lastMouseTimestamp;
+        if (button && !press)
+            QTest::lastMouseTimestamp += 500; // no double click
+        if (device == &pen) {
+            QTabletEvent event(!button ? QEvent::TabletMove : press ? QEvent::TabletPress : QEvent::TabletRelease,
+                               device, at, at, 1, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::MouseButton(button),
+                               Qt::MouseButtons(held));
+            event.setTimestamp(time);
+            event.ignore();
+            QCoreApplication::sendEvent(window, &event);
+            if (event.isAccepted())
+                return; // else it comes as a mouse too
+        }
+        QMouseEvent event(!button ? QEvent::MouseMove : press ? QEvent::MouseButtonPress : QEvent::MouseButtonRelease,
+                          at, at, Qt::MouseButton(button), Qt::MouseButtons(held), Qt::NoModifier, device);
+        event.setTimestamp(time);
+        QCoreApplication::sendEvent(window, &event);
+    }
+
+    Q_INVOKABLE void cancelTouch(QObject* window) const
+    {
+        for (const QInputDevice* device : QInputDevice::devices()) {
+            if (device->type() != QInputDevice::DeviceType::TouchScreen)
+                continue;
+            QTouchEvent event(QEvent::TouchCancel, static_cast<const QPointingDevice*>(device));
+            QCoreApplication::sendEvent(window, &event);
+        }
     }
 };
 
@@ -863,6 +919,8 @@ int main(int argc, char* argv[])
     qmlRegisterSingletonInstance("LogosTests", 1, 0, "Resources", &resources);
     static HeldKey heldKey;
     qmlRegisterSingletonInstance("LogosTests", 1, 0, "HeldKey", &heldKey);
+    static Pointer pointer;
+    qmlRegisterSingletonInstance("LogosTests", 1, 0, "Pointer", &pointer);
 
     const QByteArray sourceDirBytes = sourceDir.toUtf8();
     const char* sourceDirPtr = sourceDirBytes.isEmpty()

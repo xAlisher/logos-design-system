@@ -25,8 +25,9 @@ import Logos.Icons
 //     clicked()         the user chose this tab, also the current one, or
 //                       dropped it after a drag
 //     closeRequested()  the user asked to close it: the ×, a middle click or Delete
-//     pressAndHold()    a long press, such as for a menu of the tab. It shows
-//                       no tooltip; where nothing handles it, it is a click
+//     pressAndHold()    a long press, such as for a menu of the tab, which then
+//                       doesn't drag it. It shows no tooltip; where nothing
+//                       handles it, it is a click
 //
 // Keyboard: Enter and Space click it, Delete asks to close it. A mouse click
 // leaves the focus where it is.
@@ -94,6 +95,12 @@ AbstractButton {
                 root.clicked()
         }
 
+        // The app has this press now, such as for a menu: it drags nothing.
+        function hold() {
+            if (row)
+                row.pressedTab = null
+        }
+
         function close() {
             if (root.closable)
                 root.closeRequested()
@@ -146,6 +153,15 @@ AbstractButton {
         if (!hovered)
             d.tipDone = press.active
     }
+    onPressedChanged: {
+        if (!pressed)
+            pressAndHold.disconnect(d.hold)
+    }
+    // A pen's press, which the row hears before the tab does.
+    onPressed: {
+        if (d.row && !d.row.pressedTab)
+            d.row.pressedTab = root
+    }
 
     // A key held down counts once: Delete goes on to the next tab, which would
     // close too.
@@ -177,24 +193,12 @@ AbstractButton {
         onActiveChanged: d.tipDone = active || root.hovered
     }
 
-    DragHandler {
-        target: null
-        yAxis.enabled: false
-        enabled: d.row !== null
-        // A finger scrolls the tabs while they don't fit.
-        acceptedDevices: d.row && d.row.crowded
-                         ? PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-                         : PointerDevice.AllDevices
-        onActiveChanged: {
-            if (active)
-                d.row.drag(root, centroid.scenePressPosition.x)
-            else
-                d.row.drop()
-        }
-        onActiveTranslationChanged: {
-            if (active)
-                d.row.dragTo(centroid.scenePosition.x)
-        }
+    // Heard only once the press has begun: a button whose long press something
+    // hears when it is pressed makes no click of one.
+    Timer {
+        interval: 0
+        running: root.pressed
+        onTriggered: root.pressAndHold.connect(d.hold)
     }
 
     HoverHandler {

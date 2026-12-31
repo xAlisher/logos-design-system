@@ -34,6 +34,8 @@ Row {
     // How far the bar has scrolled it.
     property real scrolled: 0
 
+    // The tab that a drag of this press moves, or none.
+    property Item pressedTab: null
     // The tab being dragged, until it is back in a place of the row.
     property Item dragged: null
     // Where the pointer took hold of it, and is now, over what is seen of the row.
@@ -46,6 +48,8 @@ Row {
     // It was let go, and glides to its place from this far.
     property bool dropped: false
     property real glideOffset: 0
+    // It is in hand.
+    readonly property bool dragging: dragged !== null && !dropped
     // The tabs it passes make room by sliding.
     property bool slides: true
     readonly property int slideDuration: 150
@@ -78,39 +82,48 @@ Row {
         return 0
     }
 
-    function drag(tab, sceneX) {
-        glide.stop()
-        dropped = false
-        grabX = tab.mapFromItem(null, sceneX, 0).x
-        dragged = tab
+    function drag(fromSceneX, sceneX) {
+        // From where it shows, which is not its place while it still glides.
+        grabX = pressedTab.mapFromItem(null, fromSceneX, 0).x
         dragTo(sceneX)
+        glide.stop()
+        dragged = pressedTab
+        dropped = false
+        pressedTab = null
     }
 
     function dragTo(sceneX) {
         pointerX = mapFromItem(null, sceneX, 0).x - scrolled
     }
 
-    // The user chose the tab, as with a click. Asks for the move, then lets
-    // every tab go to the place it has: the app's new order at once, as the tabs
-    // already show it, or back to the old one.
+    // The user let go of it. Asks for the move, and then chooses it, as with a
+    // click: the app may add or remove a tab at that, and the places would be
+    // others. Then every tab goes to the place it has: the app's new order at
+    // once, as the tabs already show it, or back to the old one.
     function drop() {
-        const tab = dragged
-        if (!tab || dropped)
+        if (!dragging)
             return
-        const from = tabs.indexOf(tab)
+        const from = tabs.indexOf(dragged)
         const to = dropIndex
-        const x = tab.x
+        const tab = tabs[from]
+        const x = dragged.x
         const shown = draggedX
-        if (from >= 0 && tab.enabled)
+        if (tab && tab.enabled) {
+            if (from !== to)
+                moveRequested(from, to)
             tab.clicked()
-        if (from !== to)
-            moveRequested(from, to)
+        }
         forceLayout()
-        slides = tab.x === x
-        dropped = true
-        slides = true
-        glideOffset = shown - tab.x
-        glide.start()
+        slides = dragged.x === x
+        d.glideFrom(shown)
+    }
+
+    // The drag ended otherwise: back to the place it has, and nothing is asked.
+    function cancel() {
+        if (!dragging)
+            return
+        pressedTab = null
+        d.glideFrom(draggedX)
     }
 
     // Closed from the keyboard: the next tab gets the focus once it is gone,
@@ -152,6 +165,14 @@ Row {
             return item === focused
         }
 
+        // The tab in hand, to its place.
+        function glideFrom(x) {
+            root.glideOffset = x - root.dragged.x
+            root.dropped = true
+            root.slides = true
+            glide.start()
+        }
+
         // To the first tab from `index` on, by `step`, that can take it.
         function focusFrom(index, step) {
             while (root.tabs[index] && !root.tabs[index].enabled)
@@ -183,6 +204,55 @@ Row {
         else
             return
         event.accepted = true
+    }
+
+    // Of the row and not of each tab: what is pressed next goes to the item that
+    // has the drag too, and a tab would make a click of another button's.
+    DragHandler {
+        target: null
+        yAxis.enabled: false
+        // Not a press on the ×, or on what covers the tabs.
+        grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                         | (root.pressedTab ? PointerHandler.CanTakeOverFromItems : 0)
+        // Once it drags, any: with a button named it would hold on to a pointer
+        // whose release was lost.
+        acceptedButtons: active ? Qt.NoButton : Qt.LeftButton
+        // A finger scrolls the tabs while they don't fit.
+        acceptedDevices: root.crowded ? PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                      : PointerDevice.AllDevices
+        onActiveChanged: {
+            // Again during a drag: another finger came or went.
+            if (active && root.dragging)
+                root.cancel()
+            else if (active && root.pressedTab)
+                root.drag(centroid.scenePressPosition.x, centroid.scenePosition.x)
+        }
+        onActiveTranslationChanged: {
+            if (active)
+                root.dragTo(centroid.scenePosition.x)
+        }
+        onGrabChanged: (transition, point) => {
+            // Only a release is a drop, and not another button, or a touch that
+            // the system takes away.
+            if (transition === PointerDevice.UngrabExclusive && point.state === EventPoint.Released)
+                root.drop()
+            else if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive)
+                root.cancel()
+            // A press, also of another button. The tab under it heard it first.
+            else if (transition === PointerDevice.GrabPassive) {
+                root.cancel()
+                root.pressedTab = root.tabs.find(tab => tab.pressed) || null
+            }
+        }
+    }
+
+    // Wherever the focus is: a press on a tab leaves it there.
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        context: Qt.ApplicationShortcut
+        enabled: root.dragging
+        onActivated: root.cancel()
+        onActivatedAmbiguously: root.cancel()
     }
 
     NumberAnimation {

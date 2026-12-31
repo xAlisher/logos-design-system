@@ -519,6 +519,325 @@ TestCase {
             compare(shownX(app, tabAt(app.bar, i)), i * width)
     }
 
+    // The app may add or remove one at the click, as when it starts it again:
+    // the places in the request are those that the user saw.
+    function test_a_drop_asks_for_the_move_before_the_click() {
+        const app = create(["Wallet", "Chat", "Notes", "Radio"])
+        const tab = tabAt(app.bar, 3)
+        tab.clicked.connect(() => app.open.remove(0))
+        dragBy(tab, tab.width)
+        compare(app.moves.join(), "3>4")
+        compare(app.clicks.join(), "Notes")
+        compare(app.names(), "Home Chat Radio Notes")
+        tryVerify(() => shownX(app, tab) === 3 * tab.width)
+    }
+
+    function test_the_others_slide_aside() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const width = tabAt(app.bar, 1).width
+        // Also after a move that the app made.
+        for (const place of [1, 2]) {
+            const tab = tabAt(app.bar, place), other = tabAt(app.bar, place + 1)
+            const from = tab.x, to = other.x
+            const at = tab.mapToItem(root, width / 2, 15)
+            mousePress(root, at.x, at.y)
+            mouseMove(root, at.x + 20, at.y)
+            mouseMove(root, at.x + 0.8 * width, at.y)
+            verify(shownX(app, other) > (from + to) / 2, shownX(app, other))
+            tryVerify(() => shownX(app, other) === from)
+            mouseRelease(root, at.x + 0.8 * width, at.y)
+            tryVerify(() => shownX(app, tab) === to)
+        }
+        compare(app.moves.join(), "1>2,2>3")
+    }
+
+    // Before it has reached its place.
+    function test_a_tab_grabbed_again_while_it_glides() {
+        const app = create(["Wallet", "Chat", "Notes"], { obeys: false })
+        const tab = tabAt(app.bar, 1), width = tab.width
+        dragBy(tab, 1.45 * width)
+        wait(40)
+        const shown = xOf(tab)
+        verify(shown > 1.1 * width, shown)
+        mousePress(root, shown + 50, 20)
+        for (let i = 1; i <= 12; ++i)
+            mouseMove(root, shown + 50 + i, 20)
+        // On from there, and not back to where it was dropped.
+        verify(xOf(tab) <= shown + 12, xOf(tab) + " from " + shown)
+        const grabbed = shown + 62 - xOf(tab)
+        wait(250)
+        // It stays in hand, also when the glide would have ended.
+        mouseMove(root, 2 * width + grabbed, 20)
+        verify(Math.abs(xOf(tab) - 2 * width) < 1, xOf(tab))
+        app.moves = []
+        mouseRelease(root, 2 * width + grabbed, 20)
+        compare(app.moves.join(), "1>2")
+    }
+
+    // With no time between the two.
+    function test_a_drag_right_after_another() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1), at = tab.width / 2
+        dragBy(tab, tab.width)
+        const x = xOf(tab) + at
+        send(x, Qt.LeftButton, Qt.LeftButton)
+        send(x - 20, 0, Qt.LeftButton)
+        send(x - tab.width, 0, Qt.LeftButton)
+        wait(50)
+        compare(shownX(app, tab), tab.width)
+        send(x - tab.width, Qt.LeftButton, 0)
+        compare(app.moves.join(), "1>2,2>1")
+    }
+
+    // Its tabs are all others after the move.
+    Component {
+        id: arrayComponent
+        LogosBrowserTabBar {
+            id: bar
+            property var names: ["Wallet", "Chat", "Notes"]
+            width: 1280
+            onMoveRequested: (from, to) => {
+                const next = Array.from(names)
+                next.splice(to, 0, ...next.splice(from, 1))
+                names = next
+            }
+            Repeater {
+                model: bar.names
+                LogosBrowserTab {
+                    required property string modelData
+                    text: modelData
+                }
+            }
+        }
+    }
+
+    function test_a_drop_with_an_array_for_a_model() {
+        failOnWarning(/Binding loop|TypeError|ReferenceError|Cannot/)
+        const bar = createTemporaryObject(arrayComponent, root)
+        settle(bar)
+        for (const names of ["Chat Wallet Notes", "Wallet Chat Notes"]) {
+            dragBy(tabAt(bar, 0), tabAt(bar, 0).width)
+            settle(bar)
+            compare([0, 1, 2].map(i => tabAt(bar, i).text).join(" "), names)
+            for (let i = 0; i < 3; ++i)
+                tryVerify(() => shownX({ bar: bar }, tabAt(bar, i)) === i * tabAt(bar, 0).width)
+        }
+    }
+
+    function test_up_and_down_is_no_drag() {
+        const app = create(["Wallet", "Chat"])
+        const tab = tabAt(app.bar, 1)
+        const at = tab.mapToItem(root, 50, 15)
+        mousePress(root, at.x, at.y)
+        for (let i = 1; i <= 10; ++i)
+            mouseMove(root, at.x + i % 3, at.y + 8 * i)
+        compare(tab.z, 0)
+        mouseRelease(root, at.x, at.y + 80)
+        compare(app.clicks.length + app.moves.length, 0)
+    }
+
+    // The mouse, or another device, with all the buttons that are down. No
+    // `button` moves it.
+    function send(x, button, held, device) {
+        Pointer.send(root.Window.window, device || PointerDevice.Mouse, x, 23, button, held)
+    }
+
+    function sendDrag(tab, dx, device) {
+        const x = xOf(tab) + 40
+        send(x, Qt.LeftButton, Qt.LeftButton, device)
+        for (let i = 1; i <= 10; ++i)
+            send(x + dx * i / 10, 0, Qt.LeftButton, device)
+        return x + dx
+    }
+
+    // A second button, while the left one is down.
+    function press2(x, button) {
+        send(x, 0, Qt.LeftButton)
+        send(x, button, Qt.LeftButton | button)
+    }
+
+    // Which goes up first, and the left one last.
+    function release2(x, button) {
+        send(x, button, Qt.LeftButton)
+        send(x - 15, 0, Qt.LeftButton)
+        send(x - 30, 0, Qt.LeftButton)
+        send(x - 30, Qt.LeftButton, 0)
+    }
+
+    function test_only_a_release_drops_data() {
+        return [
+            { tag: "Escape", stop: () => keyClick(Qt.Key_Escape), then: x => {
+                  send(x - 30, 0, Qt.LeftButton)
+                  send(x - 30, Qt.LeftButton, 0)
+              } },
+            { tag: "right press", stop: x => press2(x, Qt.RightButton), then: x => release2(x, Qt.RightButton) },
+            { tag: "right press on the +", stop: () => press2(1000, Qt.RightButton),
+              then: () => release2(1000, Qt.RightButton) },
+            { tag: "right press outside", stop: () => press2(1400, Qt.RightButton),
+              then: () => release2(1400, Qt.RightButton) },
+            { tag: "middle press", stop: x => press2(x, Qt.MiddleButton), then: x => release2(x, Qt.MiddleButton) },
+            { tag: "lost release", stop: x => send(x + 1, 0, 0), then: x => send(x - 30, 0, 0) },
+            { tag: "taken finger", touch: true, stop: () => Pointer.cancelTouch(root.Window.window) }
+        ]
+    }
+
+    function test_only_a_release_drops(data) {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1), width = tab.width
+        // Such as a field of the page: a press on a tab leaves it the focus.
+        tabAt(app.bar, 3).forceActiveFocus(Qt.TabFocusReason)
+        const touch = touchEvent(root)
+        const x = data.touch ? touchMove(touch, tab, 1.8 * width) : sendDrag(tab, 1.8 * width)
+        tryVerify(() => shownX(app, tabAt(app.bar, 2)) === width)
+        verify(shownX(app, tab) > 2 * width)
+        data.stop(x)
+        // The rest of the press is nothing, also before the tab is back.
+        if (data.then)
+            data.then(x)
+        for (let i = 0; i < 4; ++i)
+            tryVerify(() => shownX(app, tabAt(app.bar, i)) === i * width, 1000, "tab " + i)
+        compare(tab.z, 0)
+        compare(JSON.stringify([app.clicks, app.moves, app.closes]), "[[],[],[]]")
+        compare(app.newTabs, 0)
+        verify(tabAt(app.bar, 3).activeFocus)
+        // And the next drag is one again.
+        if (data.touch)
+            touchDrag(tab, width)
+        else
+            send(sendDrag(tab, width), Qt.LeftButton, 0)
+        compare(app.moves.join(), "1>2")
+        compare(app.clicks.join(), "Wallet")
+    }
+
+    // Escape is the app's again when nothing is dragged.
+    Component { id: fieldComponent; Item { property int escapes: 0; Keys.onEscapePressed: ++escapes } }
+
+    function test_escape_is_the_apps_without_a_drag() {
+        const app = create(["Wallet", "Chat"])
+        const field = createTemporaryObject(fieldComponent, root)
+        field.forceActiveFocus()
+        keyClick(Qt.Key_Escape)
+        compare(field.escapes, 1)
+        dragBy(tabAt(app.bar, 1), 100, false)
+        keyClick(Qt.Key_Escape)
+        compare(field.escapes, 1)
+        keyClick(Qt.Key_Escape)
+        compare(field.escapes, 2)
+        mouseRelease(root, 0, 100)
+    }
+
+    // It ends the drag, as another button does, and starts none of its own.
+    function test_a_second_finger_ends_the_drag_data() {
+        return [{ tag: "on another tab", tab: 3, dx: -10 }, { tag: "a tap on another tab", tab: 3, dx: 0 },
+                { tag: "a tap on the same tab", tab: 1, dx: 0 }]
+    }
+
+    function test_a_second_finger_ends_the_drag(data) {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1), width = tab.width
+        const touch = touchEvent(root)
+        const first = touchMove(touch, tab, width), second = xOf(tabAt(app.bar, data.tab)) + width / 2 + 30
+        touch.stationary(1).press(2, root, second, 23).commit()
+        for (let i = 1; i <= 10; ++i) {
+            touch.stationary(1).move(2, root, second + data.dx * i, 23).commit()
+            wait(10)
+            compare(shownX(app, tabAt(app.bar, 3)), 3 * width)
+        }
+        touch.stationary(1).release(2, root, second + 10 * data.dx, 23).commit()
+        for (let i = 1; i <= 20; ++i) {
+            touch.move(1, root, first + 2 * i, 23).commit()
+            wait(10)
+        }
+        touch.release(1, root, first + 40, 23).commit()
+        compare(app.moves.length, 0)
+        for (let i = 0; i < 4; ++i)
+            tryVerify(() => shownX(app, tabAt(app.bar, i)) === i * width)
+        // The next one is a drag again.
+        touchDrag(tab, width)
+        compare(app.moves.join(), "1>2")
+    }
+
+    // Two fingers down before either moves are no drag, nor is what is left of
+    // them.
+    function test_two_fingers_at_once_drag_nothing() {
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1), other = tabAt(app.bar, 3), width = tab.width
+        const touch = touchEvent(root)
+        const first = xOf(tab) + 50, second = xOf(other) + 50
+        touch.press(1, root, first, 23).press(2, root, second, 23).commit()
+        for (let i = 1; i <= 10; ++i) {
+            touch.move(1, root, first + 8 * i, 23).move(2, root, second - 8 * i, 23).commit()
+            wait(10)
+        }
+        compare(tab.z + other.z, 0)
+        touch.stationary(1).release(2, root, second - 80, 23).commit()
+        for (let i = 11; i <= 20; ++i) {
+            touch.move(1, root, first + 8 * i, 23).commit()
+            wait(10)
+        }
+        touch.release(1, root, first + 160, 23).commit()
+        compare(app.moves.length, 0)
+        for (let i = 0; i < 4; ++i)
+            compare(shownX(app, tabAt(app.bar, i)), i * width)
+    }
+
+    function test_the_close_button_starts_no_drag_data() {
+        return [{ tag: "mouse, a few pixels", dx: 4, closes: "Wallet" }, { tag: "mouse, further", dx: 12, closes: "Wallet" },
+                { tag: "mouse, off it", dx: -60, closes: "" }, { tag: "mouse, over the next tab", dx: 260, closes: "" },
+                { tag: "finger, a few pixels", dx: 16, touch: true, closes: "Wallet" },
+                { tag: "finger, off it", dx: -60, touch: true, closes: "" }]
+    }
+
+    function test_the_close_button_starts_no_drag(data) {
+        if (data.touch)
+            ThemeManager.setDensity("touch")
+        const app = create(["Wallet", "Chat", "Notes"])
+        const tab = tabAt(app.bar, 1), button = tab.closeItem
+        if (data.touch) {
+            touchDrag(button, data.dx)
+        } else {
+            dragBy(button, data.dx, false)
+            compare(tab.z, 0)
+            mouseRelease(root, xOf(button) + button.width / 2 + data.dx, 23)
+        }
+        compare(app.clicks.length + app.moves.length, 0)
+        compare(app.closes.join(), data.closes)
+    }
+
+    // The menu it opened stays the tab's.
+    function test_a_long_press_drags_nothing_data() {
+        return [{ tag: "mouse" }, { tag: "finger", touch: true }]
+    }
+
+    function test_a_long_press_drags_nothing(data) {
+        const app = create(["Wallet", "Chat"])
+        const tab = tabAt(app.bar, 1), width = tab.width
+        let menus = 0
+        const openMenu = () => ++menus
+        const drag = () => {
+            const at = tab.mapToItem(root, 40, 15), touch = touchEvent(root)
+            const send = data.touch ? (action, x) => touch[action](1, root, x, at.y).commit()
+                                    : (action, x) => ({ press: mousePress, move: mouseMove, release: mouseRelease })[action](root, x, at.y)
+            send("press", at.x)
+            wait(1000)
+            for (let i = 1; i <= 10; ++i) {
+                send("move", at.x + width * i / 10)
+                wait(10)
+            }
+            send("release", at.x + width)
+        }
+        tab.pressAndHold.connect(openMenu)
+        drag()
+        compare(menus, 1)
+        compare(app.clicks.length + app.moves.length, 0)
+        compare(shownX(app, tab), width)
+        // One that opens nothing is as any other press.
+        tab.pressAndHold.disconnect(openMenu)
+        drag()
+        compare(app.moves.join(), "1>2")
+        compare(menus, 1)
+    }
+
     function test_the_others_stay_put_when_the_app_moves_the_tab() {
         const app = create(["Wallet", "Chat", "Notes"])
         const tab = tabAt(app.bar, 3)
@@ -557,7 +876,7 @@ TestCase {
         const app = create(["Wallet", "Chat"])
         dragBy(tabAt(app.bar, 1), -900, false)
         compare(shownX(app, tabAt(app.bar, 1)), 0)
-        dragBy(tabAt(app.bar, 1), 0)
+        mouseRelease(root, 0, 15)
         compare(app.moves.join(), "1>0")
     }
 
@@ -595,7 +914,7 @@ TestCase {
         verify(Qt.colorEqual(tab.backgroundItem.color, Theme.controls.browserTab.backgroundHover))
         // The wheel takes it further, under the same pointer.
         mouseWheel(view, 100, 15, 0, -720)
-        compare(view.contentX, 720)
+        verify(view.contentX >= 720)
         compare(shownX(app, tab), view.width - tab.width)
         mouseRelease(root, 1000, 15)
         const place = app.names().split(" ").indexOf("App1")
@@ -603,7 +922,7 @@ TestCase {
         tryVerify(() => shows(app, tab))
         verify(tab.current)
         // Also when it is in front already, and the user has scrolled.
-        mouseWheel(view, 100, 15, 0, 60)
+        mouseWheel(view, 100, 15, 0, -60)
         dragBy(tab, -900, false)
         compare(shownX(app, tab), 0)
         mouseRelease(root, 0, 15)
@@ -627,7 +946,7 @@ TestCase {
         dragBy(tab, tab.width, false)
         tab.enabled = false
         mouseRelease(root, 600, 20)
-        compare(app.clicks.length, 0)
+        compare(app.clicks.length + app.moves.length, 0)
         tryVerify(() => shownX(app, tab) === tab.x)
     }
 
@@ -840,15 +1159,108 @@ TestCase {
         compare(app.bar.viewItem.contentX, 0)
     }
 
-    function touchDrag(tab, dx) {
-        const touch = touchEvent(root)
-        const start = tab.mapToItem(root, tab.width / 2, tab.height / 2)
+    function test_a_pen_and_a_touchpad_move_a_tab_while_they_scroll_data() {
+        return [{ tag: "pen", device: PointerDevice.Stylus }, { tag: "touchpad", device: PointerDevice.TouchPad }]
+    }
+
+    function test_a_pen_and_a_touchpad_move_a_tab_while_they_scroll(data) {
+        const app = create(many(30))
+        const tab = tabAt(app.bar, 3)
+        send(sendDrag(tab, 2 * tab.width, data.device), Qt.LeftButton, 0, data.device)
+        compare(app.moves.join(), "3>5")
+        compare(app.bar.viewItem.contentX, 0)
+    }
+
+    // Under it is a tab, which is not what the user pressed.
+    function test_an_arrow_starts_no_drag() {
+        const app = create(many(30), { width: 390 })
+        dragBy(app.bar.scrollRightItem, 12)
+        compare(app.clicks.length + app.moves.length, 0)
+        tryVerify(() => app.bar.viewItem.contentX > 200)
+    }
+
+    // The middle of what is seen, or beyond an end.
+    function test_a_tab_held_at_an_end_scrolls_the_bar() {
+        const app = create(many(12), { width: 390 })
+        const view = app.bar.viewItem, tab = tabAt(app.bar, 1)
+        const middle = view.mapToItem(root, view.width / 2, 0).x
+        const last = () => view.contentWidth - view.width
+        dragBy(tab, middle - xOf(tab) - tab.width / 2, false)
+        wait(100)
+        compare(view.contentX, 0)
+        // At the right end, at one pace: five tabs a second.
+        mouseMove(root, 380, 23)
+        tryVerify(() => view.contentX > 0)
+        for (let i = 0; i < 3; ++i) {
+            const x = view.contentX, start = Date.now()
+            wait(200)
+            const pace = (view.contentX - x) / (Date.now() - start) * 1000 / tab.width
+            verify(pace > 3 && pace < 7, pace)
+        }
+        // In hand all the way.
+        compare(shownX(app, tab), view.width - tab.width)
+        compare(app.moves.length, 0)
+        // Not at the end any more.
+        mouseMove(root, middle, 23)
+        const x = view.contentX
+        verify(x < last())
+        wait(100)
+        compare(view.contentX, x)
+        // And up to the last tab.
+        mouseMove(root, 1200, 23)
+        tryCompare(view, "contentX", last())
+        wait(100)
+        compare(view.contentX, last())
+        mouseRelease(root, 1200, 23)
+        compare(app.moves.join(), "1>12")
+        // The same to the left, up to the first.
+        tryVerify(() => shownX(app, tab) === view.width - tab.width)
+        dragBy(tab, -900, false)
+        tryCompare(view, "contentX", 0)
+        mouseRelease(root, 0, 23)
+        compare(app.moves.join(), "1>12,12>0")
+    }
+
+    function test_the_bar_stops_when_the_tab_is_let_go_data() {
+        return [{ tag: "dropped" }, { tag: "cancelled", cancel: true }]
+    }
+
+    function test_the_bar_stops_when_the_tab_is_let_go(data) {
+        const app = create(many(30), { width: 390 })
+        const view = app.bar.viewItem, tab = tabAt(app.bar, 1)
+        dragBy(tab, 900, false)
+        tryVerify(() => view.contentX > 100)
+        if (data.cancel)
+            keyClick(Qt.Key_Escape)
+        else
+            mouseRelease(root, 1000, 23)
+        const x = view.contentX
+        // The tab in view, wherever it is now, and no further.
+        tryVerify(() => shownX(app, tab) === tab.x - view.contentX && shows(app, tab))
+        wait(250)
+        verify(shows(app, tab))
+        verify(view.contentX < x + tab.width, view.contentX + " from " + x)
+        const stopped = view.contentX
+        wait(100)
+        compare(view.contentX, stopped)
+        compare(app.moves.length, data.cancel ? 0 : 1)
+        mouseRelease(root, 1000, 23)
+    }
+
+    // Presses the middle of an item and moves by `dx`, to the x it returns.
+    function touchMove(touch, item, dx) {
+        const start = item.mapToItem(root, item.width / 2, item.height / 2)
         touch.press(1, root, start.x, start.y).commit()
         for (let i = 1; i <= 10; ++i) {
             touch.move(1, root, start.x + dx * i / 10, start.y).commit()
             wait(10)
         }
-        touch.release(1, root, start.x + dx, start.y).commit()
+        return start.x + dx
+    }
+
+    function touchDrag(item, dx) {
+        const touch = touchEvent(root)
+        touch.release(1, root, touchMove(touch, item, dx), 23).commit()
     }
 
     function test_a_finger_scrolls_tabs_that_do_not_fit() {
@@ -1221,18 +1633,20 @@ TestCase {
         const tab = tabAt(app.bar, 1), tip = tipOf(tab)
         mouseMove(tab, 40, 15)
         tryVerify(() => tip.opened)
-        // Such as a right click, for a menu.
-        mousePress(tab, 40, 15, Qt.RightButton)
-        tryVerify(() => !tip.visible)
-        mouseRelease(tab, 40, 15, Qt.RightButton)
-        mouseMove(tab, 45, 15)
-        wait(tip.delay + 100)
-        verify(!tip.visible)
-        // Back again, it shows again.
-        mouseMove(tabAt(app.bar, 2), 40, 15)
-        tryVerify(() => !tab.hovered)
-        mouseMove(tab, 40, 15)
-        tryVerify(() => tip.opened)
+        // A right click for a menu, a click or a drag.
+        for (const button of [Qt.RightButton, Qt.LeftButton]) {
+            mousePress(tab, 40, 15, button)
+            tryVerify(() => !tip.visible)
+            mouseRelease(tab, 40, 15, button)
+            mouseMove(tab, 45, 15)
+            wait(tip.delay + 100)
+            verify(!tip.visible)
+            // Back again, it shows again.
+            mouseMove(tabAt(app.bar, 2), 40, 15)
+            tryVerify(() => !tab.hovered)
+            mouseMove(tab, 40, 15)
+            tryVerify(() => tip.opened)
+        }
         compare(app.tips.length, 0)
     }
 
@@ -1443,11 +1857,27 @@ TestCase {
         // The gap is after a tab, which is on its left now.
         compare(tab.backgroundItem.mapToItem(tab, 0, 0).x, Theme.controls.browserTab.gap)
         compare(tab.backgroundItem.width, tab.width - Theme.controls.browserTab.gap)
-        dragBy(tab, -width)
+        const other = tabAt(app.bar, 2), place = xOf(tab), next = xOf(other)
+        dragBy(tab, -width, false)
+        tryVerify(() => xOf(other) === place)
+        mouseRelease(root, next + width / 2, tab.height / 2)
         compare(app.moves.join(), "1>2")
         tabAt(app.bar, 0).forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Left)
         verify(tabAt(app.bar, 1).activeFocus)
+    }
+
+    // The last tab is at the left then.
+    function test_a_tab_held_at_an_end_scrolls_a_mirrored_bar() {
+        const app = create(many(12), { width: 390 })
+        app.bar.LayoutMirroring.enabled = true
+        app.bar.LayoutMirroring.childrenInherit = true
+        const view = app.bar.viewItem
+        tryVerify(() => view.contentX > 0 && shows(app, tabAt(app.bar, 1)))
+        dragBy(tabAt(app.bar, 1), -900, false)
+        tryCompare(view, "contentX", 0)
+        mouseRelease(root, 0, 23)
+        compare(app.moves.join(), "1>12")
     }
 
     function test_the_current_tab_stays_in_view_when_the_direction_changes() {
